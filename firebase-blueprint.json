@@ -1,0 +1,364 @@
+{
+  "entities": {
+    "Room": {
+      "title": "Room",
+      "description": "Metadata and pinned announcement banner for one of the four lottery discussion rooms.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "enum": ["kerala", "dear_1pm", "dear_6pm", "dear_8pm"],
+          "description": "Unique identifier for the discussion room."
+        },
+        "announcement": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 400,
+          "description": "Admin-pinned announcement banner text for this room."
+        },
+        "announcementBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Display label or nickname of the admin who updated the banner."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest announcement update."
+        }
+      },
+      "required": ["roomId", "announcement", "announcementBy", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "A real-time community guessing or discussion message inside a room, with optional reply quote.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "enum": ["kerala", "dear_1pm", "dear_6pm", "dear_8pm"],
+          "description": "Parent room identifier."
+        },
+        "nickname": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "description": "Visitor display nickname."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "Message body text. Links and phone numbers are blocked for regular users."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Browser-generated anonymous sender identifier."
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "Whether the message was posted by an authenticated or PIN-verified admin."
+        },
+        "replyToId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Optional ID of the message being replied to."
+        },
+        "replyToNickname": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Optional nickname of the quoted message author."
+        },
+        "replyToText": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Optional truncated snippet of the quoted message."
+        },
+        "dayKey": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Optional IST (Asia/Kolkata) calendar day key (YYYY-MM-DD) for daily 12:00 AM reset."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["text", "sticker"],
+          "description": "Optional message type differentiating plain text messages from visual sticker messages."
+        },
+        "stickerId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 32,
+          "pattern": "^[a-z0-9_]+$",
+          "description": "Optional sticker identifier for number, winning, and guessing stickers."
+        },
+        "stickerCategory": {
+          "type": "string",
+          "enum": ["numbers", "winning", "guessing"],
+          "description": "Optional sticker category ('numbers', 'winning', or 'guessing')."
+        },
+        "stickerValue": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "Optional visual display label of the sticker."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        }
+      },
+      "required": ["roomId", "nickname", "text", "clientId", "isAdmin", "createdAt"]
+    },
+    "GroupPoll": {
+      "title": "GroupPoll",
+      "description": "A live community poll inside a room with 2 to 4 options and real-time vote counts.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "enum": ["kerala", "dear_1pm", "dear_6pm", "dear_8pm"],
+          "description": "Parent room identifier."
+        },
+        "question": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Poll question text."
+        },
+        "options": {
+          "type": "array",
+          "description": "2 to 4 poll choice labels."
+        },
+        "counts": {
+          "type": "array",
+          "description": "Parallel array of integer vote counts matching options length."
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24,
+          "description": "Nickname of the poll creator."
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Creator client ID."
+        },
+        "isAdmin": {
+          "type": "boolean",
+          "description": "Whether created by an admin."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of poll creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest vote."
+        }
+      },
+      "required": ["roomId", "question", "options", "counts", "createdBy", "clientId", "isAdmin", "createdAt", "updatedAt"]
+    },
+    "PollVote": {
+      "title": "PollVote",
+      "description": "Tracks a single client's selected option index in a group poll so votes can be switched cleanly.",
+      "type": "object",
+      "properties": {
+        "clientId": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "optionIndex": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["clientId", "optionIndex", "updatedAt"]
+    },
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Write-only configuration storing the admin PIN (never readable by clients).",
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[0-9]{4,12}$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pin", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Verified 4-time guessing accuracy entry for a community member.",
+      "type": "object",
+      "properties": {
+        "nickname": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "kerala": { "type": "boolean" },
+        "dear1pm": { "type": "boolean" },
+        "dear6pm": { "type": "boolean" },
+        "dear8pm": { "type": "boolean" },
+        "score": {
+          "type": "integer"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nickname", "kerala", "dear1pm", "dear6pm", "dear8pm", "score", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "MutedUser": {
+      "title": "MutedUser",
+      "description": "Admin-muted member nickname or client ID blocked from sending messages.",
+      "type": "object",
+      "properties": {
+        "nickname": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "normalizedNickname": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 24
+        },
+        "clientId": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^$|^[a-zA-Z0-9_\\-]{8,64}$"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "mutedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nickname", "normalizedNickname", "clientId", "reason", "mutedBy", "createdAt"]
+    },
+    "AdminAudit": {
+      "title": "AdminAudit",
+      "description": "Write-only atomic verification record used in write batches for PIN-authorized admin actions.",
+      "type": "object",
+      "properties": {
+        "pin": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[0-9]{4,12}$"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "delete",
+            "delete_poll",
+            "update_room",
+            "admin_post",
+            "change_pin",
+            "verify",
+            "leaderboard_write",
+            "leaderboard_delete",
+            "mute_user",
+            "unmute_user"
+          ]
+        },
+        "roomId": {
+          "type": "string",
+          "enum": ["kerala", "dear_1pm", "dear_6pm", "dear_8pm"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pin", "action", "roomId", "targetId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/rooms/{roomId}": {
+      "schema": { "$ref": "#/entities/Room" },
+      "description": "Room metadata and admin-pinned announcement banner."
+    },
+    "/rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time community messages belonging to a specific discussion room."
+    },
+    "/rooms/{roomId}/polls/{pollId}": {
+      "schema": { "$ref": "#/entities/GroupPoll" },
+      "description": "Live group polls inside a discussion room."
+    },
+    "/rooms/{roomId}/polls/{pollId}/votes/{voterId}": {
+      "schema": { "$ref": "#/entities/PollVote" },
+      "description": "Per-client selected option record for a group poll."
+    },
+    "/community/{scope}/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "4-time guessing accuracy leaderboard entries managed by admins under the global community scope."
+    },
+    "/community/{scope}/mutedUsers/{muteId}": {
+      "schema": { "$ref": "#/entities/MutedUser" },
+      "description": "Muted nicknames and client IDs managed by admins under the global community scope."
+    },
+    "/adminConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Private admin PIN configuration (client read denied)."
+    },
+    "/adminAudit/{auditId}": {
+      "schema": { "$ref": "#/entities/AdminAudit" },
+      "description": "Write-only atomic verification documents paired with admin mutations."
+    }
+  }
+}

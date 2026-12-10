@@ -1,0 +1,511 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomId(roomId) {
+      return roomId in ['kerala', 'dear_1pm', 'dear_6pm', 'dear_8pm'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isSignedInAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'romeoking99322@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function currentAdminPin() {
+      return exists(/databases/$(database)/documents/adminConfig/settings)
+        ? get(/databases/$(database)/documents/adminConfig/settings).data.pin
+        : '1234';
+    }
+
+    function hasExternalUrl(text) {
+      return text.matches('(?is).*(https?://|www\\.|t\\.me|telegram\\.me|wa\\.me|bit\\.ly|youtu\\.be|tinyurl\\.com|[a-z0-9\\-]+\\.(com|in|org|net|co|xyz|me|tv)(\\b|/|$)|(^|\\s)@[a-z0-9_]{3,}).*');
+    }
+
+    function hasPhoneNumber(text) {
+      return text.matches('(?is).*(\\+\\s*[0-9]{1,4}[\\s.\\-]*([0-9][\\s.\\-]*){6,13}|(^|[^0-9])(91[\\s.\\-]?|0)?[6-9]([\\s.\\-*_/]?[0-9]){9}([^0-9]|$)|(^|[^0-9])[0-9]{3}[\\s.\\-]+[0-9]{3}[\\s.\\-]+[0-9]{4}([^0-9]|$)|(^|[^0-9])[0-9]{8,15}([^0-9]|$)|\\b(whatsapp\\s*(me|us|now|on|no|num|number)|call\\s*(me|us|now|on))\\b|\\b(call|whatsapp|whats\\s*app|whtsapp|ph|phone|mob|mobile|contact|number|num|no)\\b[\\s:.\\-=is]{0,12}(\\+?[0-9][\\s.\\-()]*){6,15}).*');
+    }
+
+    function isCleanForMember(text) {
+      return !hasExternalUrl(text) && !hasPhoneNumber(text);
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['roomId', 'announcement', 'announcementBy', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'announcement', 'announcementBy', 'updatedAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.announcement is string
+        && data.announcement.size() >= 0
+        && data.announcement.size() <= 400
+        && data.announcementBy is string
+        && data.announcementBy.size() >= 1
+        && data.announcementBy.size() <= 24
+        && data.updatedAt == request.time;
+    }
+
+    function isValidReplyFields(data) {
+      return (
+        !data.keys().hasAny(['replyToId', 'replyToNickname', 'replyToText'])
+      ) || (
+        data.keys().hasAll(['replyToId', 'replyToNickname', 'replyToText'])
+        && data.replyToId is string && data.replyToId.size() >= 1 && data.replyToId.size() <= 128
+        && data.replyToNickname is string && data.replyToNickname.size() >= 1 && data.replyToNickname.size() <= 24
+        && data.replyToText is string && data.replyToText.size() >= 1 && data.replyToText.size() <= 160
+      );
+    }
+
+    function isValidDayKeyField(data) {
+      return !data.keys().hasAny(['dayKey'])
+        || (
+          data.dayKey is string
+          && data.dayKey.size() == 10
+          && data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        );
+    }
+
+    function isValidMessageTypeField(data) {
+      return !data.keys().hasAny(['type'])
+        || (data.type is string && data.type in ['text', 'sticker']);
+    }
+
+    function isValidStickerFields(data) {
+      return (
+        !data.keys().hasAny(['stickerId', 'stickerCategory', 'stickerValue'])
+      ) || (
+        (!data.keys().hasAny(['stickerId']) || (
+          data.stickerId is string
+          && data.stickerId.size() >= 3
+          && data.stickerId.size() <= 32
+          && data.stickerId.matches('^[a-z0-9_]+$')
+        ))
+        && (!data.keys().hasAny(['stickerCategory']) || (
+          data.stickerCategory is string
+          && data.stickerCategory in ['numbers', 'winning', 'guessing']
+        ))
+        && (!data.keys().hasAny(['stickerValue']) || (
+          data.stickerValue is string
+          && data.stickerValue.size() >= 1
+          && data.stickerValue.size() <= 40
+          && (data.isAdmin == true || isCleanForMember(data.stickerValue))
+        ))
+      );
+    }
+
+    function istYear(ts) {
+      return (ts + duration.value(330, 'm')).year();
+    }
+
+    function istMonth(ts) {
+      return (ts + duration.value(330, 'm')).month();
+    }
+
+    function istDay(ts) {
+      return (ts + duration.value(330, 'm')).day();
+    }
+
+    function isFromBeforeTodayIst(msgCreatedAt) {
+      return msgCreatedAt is timestamp && (
+        istYear(msgCreatedAt) < istYear(request.time)
+        || (istYear(msgCreatedAt) == istYear(request.time) && istMonth(msgCreatedAt) < istMonth(request.time))
+        || (istYear(msgCreatedAt) == istYear(request.time) && istMonth(msgCreatedAt) == istMonth(request.time) && istDay(msgCreatedAt) < istDay(request.time))
+      );
+    }
+
+    function isValidMessage(data, roomId) {
+      return data.keys().hasAll(['roomId', 'nickname', 'text', 'clientId', 'isAdmin', 'createdAt'])
+        && data.keys().hasOnly(['roomId', 'nickname', 'text', 'clientId', 'isAdmin', 'createdAt', 'dayKey', 'type', 'stickerId', 'stickerCategory', 'stickerValue', 'replyToId', 'replyToNickname', 'replyToText'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.nickname is string
+        && data.nickname.size() >= 2
+        && data.nickname.size() <= 24
+        && data.text is string
+        && data.text.size() >= 1
+        && data.text.size() <= 500
+        && data.clientId is string
+        && data.clientId.size() >= 8
+        && data.clientId.size() <= 64
+        && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.isAdmin is bool
+        && data.createdAt == request.time
+        && isValidDayKeyField(data)
+        && isValidMessageTypeField(data)
+        && isValidStickerFields(data)
+        && isValidReplyFields(data)
+        && (data.isAdmin == true || isCleanForMember(data.text));
+    }
+
+    function isValidPollOption(opt, isAdminUser) {
+      return opt is string
+        && opt.size() >= 1
+        && opt.size() <= 60
+        && (isAdminUser || isCleanForMember(opt));
+    }
+
+    function isValidPollOptionsList(opts, isAdminUser) {
+      return opts is list
+        && opts.size() >= 2
+        && opts.size() <= 4
+        && isValidPollOption(opts[0], isAdminUser)
+        && isValidPollOption(opts[1], isAdminUser)
+        && (opts.size() < 3 || isValidPollOption(opts[2], isAdminUser))
+        && (opts.size() < 4 || isValidPollOption(opts[3], isAdminUser));
+    }
+
+    function isValidInitialCounts(counts, expectedSize) {
+      return counts is list
+        && counts.size() == expectedSize
+        && counts[0] == 0
+        && counts[1] == 0
+        && (expectedSize < 3 || counts[2] == 0)
+        && (expectedSize < 4 || counts[3] == 0);
+    }
+
+    function isValidCountItem(nextVal, prevVal) {
+      return nextVal is int
+        && nextVal >= 0
+        && nextVal <= 100000
+        && (nextVal - prevVal >= -1 && nextVal - prevVal <= 1);
+    }
+
+    function isValidUpdatedCounts(nextCounts, prevCounts) {
+      return nextCounts is list
+        && nextCounts.size() == prevCounts.size()
+        && isValidCountItem(nextCounts[0], prevCounts[0])
+        && isValidCountItem(nextCounts[1], prevCounts[1])
+        && (prevCounts.size() < 3 || isValidCountItem(nextCounts[2], prevCounts[2]))
+        && (prevCounts.size() < 4 || isValidCountItem(nextCounts[3], prevCounts[3]));
+    }
+
+    function isValidPollCreate(data, roomId) {
+      return data.keys().hasAll(['roomId', 'question', 'options', 'counts', 'createdBy', 'clientId', 'isAdmin', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'question', 'options', 'counts', 'createdBy', 'clientId', 'isAdmin', 'createdAt', 'updatedAt'])
+        && data.roomId == roomId
+        && isValidRoomId(data.roomId)
+        && data.question is string
+        && data.question.size() >= 3
+        && data.question.size() <= 160
+        && data.createdBy is string
+        && data.createdBy.size() >= 2
+        && data.createdBy.size() <= 24
+        && data.clientId is string
+        && data.clientId.size() >= 8
+        && data.clientId.size() <= 64
+        && data.clientId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.isAdmin is bool
+        && (data.isAdmin == true || isCleanForMember(data.question))
+        && isValidPollOptionsList(data.options, data.isAdmin)
+        && isValidInitialCounts(data.counts, data.options.size())
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isValidPollVoteUpdate(data, prev, roomId) {
+      return data.keys().hasAll(['roomId', 'question', 'options', 'counts', 'createdBy', 'clientId', 'isAdmin', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'question', 'options', 'counts', 'createdBy', 'clientId', 'isAdmin', 'createdAt', 'updatedAt'])
+        && data.roomId == roomId
+        && data.roomId == prev.roomId
+        && data.question == prev.question
+        && data.options == prev.options
+        && data.createdBy == prev.createdBy
+        && data.clientId == prev.clientId
+        && data.isAdmin == prev.isAdmin
+        && data.createdAt == prev.createdAt
+        && data.updatedAt == request.time
+        && isValidUpdatedCounts(data.counts, prev.counts);
+    }
+
+    function isValidVote(data, voterId, roomId, pollId) {
+      return data.keys().hasAll(['clientId', 'optionIndex', 'updatedAt'])
+        && data.keys().hasOnly(['clientId', 'optionIndex', 'updatedAt'])
+        && data.clientId == voterId
+        && data.optionIndex is int
+        && data.optionIndex >= 0
+        && data.optionIndex < get(/databases/$(database)/documents/rooms/$(roomId)/polls/$(pollId)).data.options.size()
+        && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['nickname', 'kerala', 'dear1pm', 'dear6pm', 'dear8pm', 'score', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['nickname', 'kerala', 'dear1pm', 'dear6pm', 'dear8pm', 'score', 'updatedBy', 'createdAt', 'updatedAt'])
+        && data.nickname is string
+        && data.nickname.size() >= 2
+        && data.nickname.size() <= 24
+        && data.kerala is bool
+        && data.dear1pm is bool
+        && data.dear6pm is bool
+        && data.dear8pm is bool
+        && data.score is int
+        && data.score >= 0
+        && data.score <= 4
+        && (
+          (data.kerala ? 1 : 0)
+          + (data.dear1pm ? 1 : 0)
+          + (data.dear6pm ? 1 : 0)
+          + (data.dear8pm ? 1 : 0)
+        ) == data.score
+        && data.updatedBy is string
+        && data.updatedBy.size() >= 1
+        && data.updatedBy.size() <= 24
+        && data.updatedAt == request.time;
+    }
+
+    function isValidMutedUser(data) {
+      return data.keys().hasAll(['nickname', 'normalizedNickname', 'clientId', 'reason', 'mutedBy', 'createdAt'])
+        && data.keys().hasOnly(['nickname', 'normalizedNickname', 'clientId', 'reason', 'mutedBy', 'createdAt'])
+        && data.nickname is string
+        && data.nickname.size() >= 2
+        && data.nickname.size() <= 24
+        && data.normalizedNickname is string
+        && data.normalizedNickname.size() >= 2
+        && data.normalizedNickname.size() <= 24
+        && data.clientId is string
+        && data.clientId.size() <= 64
+        && data.clientId.matches('^$|^[a-zA-Z0-9_\\-]{8,64}$')
+        && data.reason is string
+        && data.reason.size() <= 120
+        && data.mutedBy is string
+        && data.mutedBy.size() >= 1
+        && data.mutedBy.size() <= 24
+        && data.createdAt == request.time;
+    }
+
+    function isValidAdminConfig(data) {
+      return data.keys().hasAll(['pin', 'updatedAt'])
+        && data.keys().hasOnly(['pin', 'updatedAt'])
+        && data.pin is string
+        && data.pin.size() >= 4
+        && data.pin.size() <= 12
+        && data.pin.matches('^[0-9]{4,12}$')
+        && data.updatedAt == request.time;
+    }
+
+    function isValidAdminAudit(data) {
+      return data.keys().hasAll(['pin', 'action', 'roomId', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['pin', 'action', 'roomId', 'targetId', 'createdAt'])
+        && data.pin is string
+        && data.pin.size() >= 4
+        && data.pin.size() <= 12
+        && data.pin.matches('^[0-9]{4,12}$')
+        && data.action in [
+          'delete',
+          'delete_poll',
+          'update_room',
+          'admin_post',
+          'change_pin',
+          'verify',
+          'leaderboard_write',
+          'leaderboard_delete',
+          'mute_user',
+          'unmute_user'
+        ]
+        && isValidRoomId(data.roomId)
+        && data.targetId is string
+        && data.targetId.size() >= 1
+        && data.targetId.size() <= 128
+        && data.targetId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.createdAt == request.time;
+    }
+
+    function hasAtomicAdminProof(auditId, expectedAction, expectedRoomId, expectedTargetId) {
+      return existsAfter(/databases/$(database)/documents/adminAudit/$(auditId))
+        && getAfter(/databases/$(database)/documents/adminAudit/$(auditId)).data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/adminAudit/$(auditId)).data.action == expectedAction
+        && getAfter(/databases/$(database)/documents/adminAudit/$(auditId)).data.roomId == expectedRoomId
+        && getAfter(/databases/$(database)/documents/adminAudit/$(auditId)).data.targetId == expectedTargetId
+        && getAfter(/databases/$(database)/documents/adminAudit/$(auditId)).data.pin == currentAdminPin();
+    }
+
+    // --- Collection: /rooms/{roomId} ---
+    match /rooms/{roomId} {
+      allow get: if isValidRoomId(roomId);
+      allow list: if isValidRoomId(roomId);
+
+      allow create: if isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && (isSignedInAdmin() || hasAtomicAdminProof('room_' + roomId, 'update_room', roomId, roomId));
+
+      allow update: if isValidRoomId(roomId)
+        && isValidRoom(incoming(), roomId)
+        && incoming().roomId == existing().roomId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['roomId', 'announcement', 'announcementBy', 'updatedAt'])
+        && (isSignedInAdmin() || hasAtomicAdminProof('room_' + roomId, 'update_room', roomId, roomId));
+
+      allow delete: if false;
+
+      // --- Subcollection: /rooms/{roomId}/messages/{messageId} ---
+      match /messages/{messageId} {
+        allow get: if isValidRoomId(roomId) && isValidId(messageId);
+        allow list: if isValidRoomId(roomId);
+
+        allow create: if isValidRoomId(roomId)
+          && isValidId(messageId)
+          && isValidMessage(incoming(), roomId)
+          && (
+            incoming().isAdmin == false
+            || isSignedInAdmin()
+            || hasAtomicAdminProof(messageId, 'admin_post', roomId, messageId)
+          );
+
+        allow update: if false;
+
+        allow delete: if isValidRoomId(roomId)
+          && isValidId(messageId)
+          && existing().roomId == roomId
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('del_' + messageId, 'delete', roomId, messageId)
+            || isFromBeforeTodayIst(existing().createdAt)
+          );
+      }
+
+      // --- Subcollection: /rooms/{roomId}/polls/{pollId} ---
+      match /polls/{pollId} {
+        allow get: if isValidRoomId(roomId) && isValidId(pollId);
+        allow list: if isValidRoomId(roomId);
+
+        allow create: if isValidRoomId(roomId)
+          && isValidId(pollId)
+          && isValidPollCreate(incoming(), roomId)
+          && incoming().isAdmin == true
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof(pollId, 'admin_post', roomId, pollId)
+          );
+
+        allow update: if isValidRoomId(roomId)
+          && isValidId(pollId)
+          && isValidPollVoteUpdate(incoming(), existing(), roomId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['counts', 'updatedAt']);
+
+        allow delete: if isValidRoomId(roomId)
+          && isValidId(pollId)
+          && existing().roomId == roomId
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('delpoll_' + pollId, 'delete_poll', roomId, pollId)
+          );
+
+        // --- Subcollection: /rooms/{roomId}/polls/{pollId}/votes/{voterId} ---
+        match /votes/{voterId} {
+          allow get: if isValidRoomId(roomId) && isValidId(pollId) && isValidId(voterId);
+          allow list: if false;
+          allow create, update: if isValidRoomId(roomId)
+            && isValidId(pollId)
+            && isValidId(voterId)
+            && isValidVote(incoming(), voterId, roomId, pollId);
+          allow delete: if false;
+        }
+      }
+    }
+
+    function isValidCommunityScope(scope) {
+      return scope == 'global';
+    }
+
+    // --- Collection: /community/{scope} (Global Leaderboard & Moderation Scope) ---
+    match /community/{scope} {
+      allow get: if isValidCommunityScope(scope);
+      allow list: if isValidCommunityScope(scope);
+
+      // --- Subcollection: /community/{scope}/leaderboard/{entryId} (Public read, Admin-only write) ---
+      match /leaderboard/{entryId} {
+        allow get: if isValidCommunityScope(scope) && isValidId(entryId);
+        allow list: if isValidCommunityScope(scope);
+
+        allow create: if isValidCommunityScope(scope)
+          && isValidId(entryId)
+          && isValidLeaderboardEntry(incoming())
+          && incoming().createdAt == request.time
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('lb_add_' + entryId, 'leaderboard_write', 'kerala', entryId)
+          );
+
+        allow update: if isValidCommunityScope(scope)
+          && isValidId(entryId)
+          && isValidLeaderboardEntry(incoming())
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['nickname', 'kerala', 'dear1pm', 'dear6pm', 'dear8pm', 'score', 'updatedBy', 'updatedAt'])
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('lb_upd_' + entryId, 'leaderboard_write', 'kerala', entryId)
+          );
+
+        allow delete: if isValidCommunityScope(scope)
+          && isValidId(entryId)
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('lb_del_' + entryId, 'leaderboard_delete', 'kerala', entryId)
+          );
+      }
+
+      // --- Subcollection: /community/{scope}/mutedUsers/{muteId} (Public read for client enforcement, Admin-only write) ---
+      match /mutedUsers/{muteId} {
+        allow get: if isValidCommunityScope(scope) && isValidId(muteId);
+        allow list: if isValidCommunityScope(scope);
+
+        allow create: if isValidCommunityScope(scope)
+          && isValidId(muteId)
+          && isValidMutedUser(incoming())
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('mute_' + muteId, 'mute_user', 'kerala', muteId)
+          );
+
+        allow update: if false;
+
+        allow delete: if isValidCommunityScope(scope)
+          && isValidId(muteId)
+          && (
+            isSignedInAdmin()
+            || hasAtomicAdminProof('unmute_' + muteId, 'unmute_user', 'kerala', muteId)
+          );
+      }
+    }
+
+    // --- Collection: /adminConfig/{configId} (Never client-readable) ---
+    match /adminConfig/{configId} {
+      allow read: if false;
+      allow create, update: if configId == 'settings'
+        && isValidAdminConfig(incoming())
+        && (
+          isSignedInAdmin()
+          || hasAtomicAdminProof('pin_change', 'change_pin', 'kerala', 'settings')
+        );
+      allow delete: if false;
+    }
+
+    // --- Collection: /adminAudit/{auditId} (Write-only atomic PIN proof) ---
+    match /adminAudit/{auditId} {
+      allow read: if false;
+      allow create, update: if isValidId(auditId)
+        && isValidAdminAudit(incoming())
+        && incoming().pin == currentAdminPin();
+      allow delete: if false;
+    }
+  }
+}

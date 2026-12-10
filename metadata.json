@@ -1,0 +1,6 @@
+{
+  "name": "Dear Lottery & Kerala Lottery Guessing",
+  "description": "Mobile-first multilingual real-time community discussion forum for Kerala Lottery and Dear Lottery 1 PM, 6 PM, and 8 PM draws in English, Bengali, and Malayalam.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
